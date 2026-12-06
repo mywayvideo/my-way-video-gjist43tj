@@ -44,8 +44,35 @@ export default function DiscountRulesList({
       }
       if (isMounted) setProductCounts({ ...counts })
 
-      for (const rule of discounts) {
-        try {
+      // Uma única consulta: busca todos os produtos relevantes (somente ids)
+      // e conta localmente por regra, evitando uma consulta por regra.
+      try {
+        const rules = discounts.filter((r) => r.target_type !== 'specific')
+
+        const mIds = [
+          ...new Set(
+            rules.flatMap(
+              (r) => r.manufacturer_ids || (r.manufacturer_id ? [r.manufacturer_id] : []),
+            ),
+          ),
+        ]
+        const cIds = [
+          ...new Set(
+            rules.flatMap((r) => r.category_ids || (r.category_id ? [r.category_id] : [])),
+          ),
+        ]
+        const excludedIds = [...new Set(rules.flatMap((r) => r.excluded_products || []))]
+
+        let query = supabase.from('products').select('id, manufacturer_id, category_id')
+        if (mIds.length > 0) query = query.in('manufacturer_id', mIds)
+        if (cIds.length > 0) query = query.in('category_id', cIds)
+        if (excludedIds.length > 0) query = query.not('id', 'in', `(${excludedIds.join(',')})`)
+
+        const { data, error } = await query
+        if (error) throw error
+        const products = data || []
+
+        for (const rule of discounts) {
           if (rule.target_type === 'specific') {
             counts[rule.id] = Array.isArray(rule.product_selection)
               ? rule.product_selection.length
@@ -53,40 +80,33 @@ export default function DiscountRulesList({
             continue
           }
 
-          let query = supabase.from('products').select('id', { count: 'exact', head: true })
-
-          if (rule.target_type === 'manufacturer') {
-            const mIds =
-              rule.manufacturer_ids || (rule.manufacturer_id ? [rule.manufacturer_id] : [])
-            if (mIds.length > 0) query = query.in('manufacturer_id', mIds)
-            else query = query.eq('id', '00000000-0000-0000-0000-000000000000')
-          } else if (rule.target_type === 'category') {
-            const cIds = rule.category_ids || (rule.category_id ? [rule.category_id] : [])
-            if (cIds.length > 0) query = query.in('category_id', cIds)
-            else query = query.eq('id', '00000000-0000-0000-0000-000000000000')
-          } else if (rule.target_type === 'manufacturer_category') {
-            const mIds =
-              rule.manufacturer_ids || (rule.manufacturer_id ? [rule.manufacturer_id] : [])
-            const cIds = rule.category_ids || (rule.category_id ? [rule.category_id] : [])
-            if (mIds.length > 0 && cIds.length > 0) {
-              query = query.in('manufacturer_id', mIds).in('category_id', cIds)
-            } else {
-              query = query.eq('id', '00000000-0000-0000-0000-000000000000')
-            }
-          }
-
+          const rMIds =
+            rule.manufacturer_ids || (rule.manufacturer_id ? [rule.manufacturer_id] : [])
+          const rCIds = rule.category_ids || (rule.category_id ? [rule.category_id] : [])
           const excluded = rule.excluded_products || []
-          if (excluded.length > 0) {
-            query = query.not('id', 'in', `(${excluded.join(',')})`)
+          const excludedSet = new Set(excluded)
+
+          let matched: { id: string }[] = []
+          if (rule.target_type === 'manufacturer') {
+            matched =
+              rMIds.length > 0 ? products.filter((p) => rMIds.includes(p.manufacturer_id)) : []
+          } else if (rule.target_type === 'category') {
+            matched = rCIds.length > 0 ? products.filter((p) => rCIds.includes(p.category_id)) : []
+          } else if (rule.target_type === 'manufacturer_category') {
+            matched =
+              rMIds.length > 0 && rCIds.length > 0
+                ? products.filter(
+                    (p) => rMIds.includes(p.manufacturer_id) && rCIds.includes(p.category_id),
+                  )
+                : []
           }
 
-          const { count, error } = await query
-          if (error) throw error
-
-          counts[rule.id] = count || 0
-        } catch (err) {
-          console.error('Error fetching count for rule', rule.id, err)
-          counts[rule.id] = 0
+          counts[rule.id] = matched.filter((p) => !excludedSet.has(p.id)).length
+        }
+      } catch (err) {
+        console.error('Error fetching product counts', err)
+        for (const rule of discounts) {
+          if (rule.target_type !== 'specific') counts[rule.id] = 0
         }
       }
 

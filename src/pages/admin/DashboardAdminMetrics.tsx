@@ -122,7 +122,7 @@ export function DashboardAdminMetrics({ metrics, loadingMetrics, error, fetchMet
 
   useEffect(() => {
     fetchActiveSessions()
-    const interval = setInterval(fetchActiveSessions, 5000)
+    const interval = setInterval(fetchActiveSessions, 30000)
 
     const channel = supabase
       .channel('realtime_sessions')
@@ -237,7 +237,24 @@ export function DashboardAdminMetrics({ metrics, loadingMetrics, error, fetchMet
       </div>
     )
 
-  if (!metrics) return null
+  if (!metrics)
+    return (
+      <div className="text-center py-[48px] px-[24px] animate-fade-in">
+        <AlertCircle className="mx-auto text-[64px] h-[64px] w-[64px] text-gray-300 mb-[16px]" />
+        <h3 className="text-[18px] font-semibold text-foreground mb-[8px]">
+          Não foi possível carregar as métricas.
+        </h3>
+        <p className="text-[14px] text-gray-500 mb-[24px]">
+          {error || 'Os dados de métricas não estão disponíveis no momento.'}
+        </p>
+        <Button
+          onClick={fetchMetrics}
+          className="px-[24px] py-[10px] bg-yellow-500 text-black font-semibold rounded-[8px] hover:bg-yellow-600 hover:scale-105 transition-all duration-150"
+        >
+          <RefreshCw className="mr-2 h-4 w-4" /> Tentar Novamente
+        </Button>
+      </div>
+    )
 
   const currentMonthName = new Date().toLocaleString('pt-BR', { month: 'long' })
 
